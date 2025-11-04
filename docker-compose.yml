@@ -1,0 +1,21 @@
+version: '3.8'
+services:
+  files:
+    build: ./services/files
+    ports:
+      - "8080:8080"
+    environment:
+      - S3_BUCKET=your-dev-bucket
+      - AWS_REGION=ap-south-1
+  auth:
+    build: ./services/auth
+    ports:
+      - "8081:8081"
+  metadata:
+    build: ./services/metadata
+    ports:
+      - "8082:8082"
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:80"

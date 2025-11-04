@@ -1,0 +1,69 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [ main ]
+
+env:
+  AWS_REGION: ap-south-1
+
+jobs:
+  build_and_push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push images
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          REG=${ACCOUNT}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+          docker build -t files services/files
+          docker tag files:latest $REG/files:${{ github.sha }}
+          docker push $REG/files:${{ github.sha }}
+          docker build -t auth services/auth
+          docker tag auth:latest $REG/auth:${{ github.sha }}
+          docker push $REG/auth:${{ github.sha }}
+          docker build -t metadata services/metadata
+          docker tag metadata:latest $REG/metadata:${{ github.sha }}
+          docker push $REG/metadata:${{ github.sha }}
+          docker build -t frontend frontend
+          docker tag frontend:latest $REG/frontend:${{ github.sha }}
+          docker push $REG/frontend:${{ github.sha }}
+
+  deploy:
+    needs: build_and_push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: '1.27.3'
+
+      - name: Update kubeconfig
+        run: |
+          aws eks --region ${{ env.AWS_REGION }} update-kubeconfig --name file-share-cluster
+
+      - name: Deploy to cluster (update images)
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          REG=${ACCOUNT}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+          kubectl set image deployment/files-deployment files=$REG/files:${{ github.sha }} || true
+          kubectl set image deployment/frontend frontend=$REG/frontend:${{ github.sha }} || true
